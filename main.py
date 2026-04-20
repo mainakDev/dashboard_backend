@@ -31,8 +31,16 @@ app.add_middleware(
 # ---------------------------------------------------------
 # THE DATA SCHEMA (The Bouncer)
 # ---------------------------------------------------------
+# ---------------------------------------------------------
+# THE DATA SCHEMA (The Bouncer)
+# ---------------------------------------------------------
 VALID_SCHEMAS = {
-    "Tutoring_Data": ["course_code", "event_instance_uuid"],
+    # Table 1: Added 'status' and 'team_name' to create a unique 4-column fingerprint
+    "Tutoring_Team_Data": ["course_code", "event_instance_uuid", "status", "team_name"],
+    
+    # Table 2: Added 'Have Tutoring' and 'enrollment_id' to create a unique 4-column fingerprint
+    "Tutoring_Course_Data": ["course_code", "event_instance_uuid", "Have Tutoring", "enrollment_id"],
+    
     "Event_Team_Data": ["team_name"],
     "Student_Activity": ["program_enrolled"], 
     "Coaching_Summary": ["Curriculum Coaching", "Grand Total"],
@@ -98,7 +106,8 @@ async def upload_file(file: UploadFile = File(...)):
                 "# of Actual Sessions", 
                 "Total LCE Usage", 
                 "Show Rate %", 
-                "No Show Rate %"
+                "No Show Rate %",
+                "# of Expected Sessions"
             ]
 
             # Use .copy() to safely modify the data without Pandas warnings
