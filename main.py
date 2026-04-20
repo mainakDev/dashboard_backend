@@ -87,13 +87,10 @@ async def upload_file(file: UploadFile = File(...)):
 
         # 4. Extract the Data
         if detected_tag == "Coaching_Summary":
-            # --- FIX: Rename ONLY the column at index 0 ---
-            # This prevents trailing ghost columns from accidentally getting renamed
             cols = list(df.columns)
             cols[0] = "Metric_Name"
             df.columns = cols
             
-            # Now it is guaranteed to be a single Series, so .str.strip() will work perfectly
             df['Metric_Name'] = df['Metric_Name'].astype(str).str.strip()
 
             target_metrics = [
@@ -104,8 +101,31 @@ async def upload_file(file: UploadFile = File(...)):
                 "No Show Rate %"
             ]
 
-            clean_df = df[df['Metric_Name'].isin(target_metrics)]
+            # Use .copy() to safely modify the data without Pandas warnings
+            clean_df = df[df['Metric_Name'].isin(target_metrics)].copy()
             clean_df = clean_df[["Metric_Name", "Curriculum Coaching"]]
+            
+            # --- NEW FIX: FORMAT THE NUMBERS EXACTLY LIKE EXCEL ---
+            def format_kpi(row):
+                val = row['Curriculum Coaching']
+                name = row['Metric_Name']
+                
+                if pd.isna(val) or val == "": 
+                    return "N/A"
+                
+                try:
+                    val_float = float(val)
+                    # If it's a percentage metric, multiply by 100 and add '%'
+                    if "%" in name or "Usage" in name:
+                        return f"{round(val_float * 100)}%"
+                    else:
+                        # If it's a whole number (like 63.0), strip the decimal so it says "63"
+                        return f"{int(val_float)}" if val_float.is_integer() else str(val_float)
+                except (ValueError, TypeError):
+                    return val # Return as-is if it's already text
+                    
+            # Apply our new formatter to the column
+            clean_df['Curriculum Coaching'] = clean_df.apply(format_kpi, axis=1)
             
         else:
             required_columns = VALID_SCHEMAS[detected_tag]
@@ -129,19 +149,19 @@ async def upload_file(file: UploadFile = File(...)):
 # ---------------------------------------------------------
 @app.post("/api/generate-pdf")
 async def generate_pdf(request: Request):
-    # 1. We must await the JSON data in the main async thread
     dashboard_data = await request.json()
 
-    # 2. We define a purely synchronous function to run Playwright
     def create_pdf(data):
         with sync_playwright() as p:
             browser = p.chromium.launch()
-            page = browser.new_page()
+            
+            # --- FIX 1: Widescreen Viewport ---
+            # Force the invisible browser to render as a wide desktop monitor
+            # This gives your Recharts plenty of room to breathe
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
 
-            # Navigate to the frontend in print mode
             page.goto("http://localhost:5173/dashboard?print=true")
 
-            # Inject data into the invisible browser
             data_str = json.dumps(data)
             page.evaluate(
                 "([key, value]) => window.localStorage.setItem(key, value)",
@@ -149,18 +169,29 @@ async def generate_pdf(request: Request):
             )
 
             page.reload()
-            page.wait_for_timeout(1500) # Wait for chart animations
+            page.wait_for_timeout(1500) 
 
-            # Snap the PDF
+            # --- FIX 2: Dynamic Sizing ---
+            # Ask the browser exactly how wide and tall the rendered HTML is
+            dimensions = page.evaluate("""() => {
+                return {
+                    width: document.documentElement.scrollWidth,
+                    height: document.documentElement.scrollHeight
+                }
+            }""")
+
+            # --- FIX 3: Custom PDF Canvas ---
+            # Ditch the "A4" format. Draw a custom PDF using exact pixel dimensions.
             pdf_data = page.pdf(
-                format="A4",
+                width=f"{dimensions['width']}px",
+                height=f"{dimensions['height'] + 50}px", # Add 50px so the bottom doesn't cut off tight
                 print_background=True,
-                margin={"top": "15mm", "bottom": "15mm", "left": "10mm", "right": "10mm"}
+                margin={"top": "0px", "bottom": "0px", "left": "0px", "right": "0px"}
             )
+            
             browser.close()
             return pdf_data
 
-    # 3. We tell FastAPI to run our synchronous browser function in a separate, safe worker thread
     try:
         pdf_bytes = await run_in_threadpool(create_pdf, dashboard_data)
         
